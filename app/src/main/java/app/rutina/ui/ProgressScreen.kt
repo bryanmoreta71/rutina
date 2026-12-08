@@ -87,9 +87,9 @@ fun ProgressScreen(state: AppState, today: LocalDate, modifier: Modifier) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile("${week.gymDone}/${week.gymPlanned}", "gym", C.Lime, Modifier.weight(1f))
                 StatTile("${week.sleepOnTime}/7", "a dormir a tiempo", C.Indigo, Modifier.weight(1f))
-                StatTile("${week.readingDays}", "días leyendo", C.Purple, Modifier.weight(1f))
+                StatTile("${week.readingDays}", "días con rutinas tuyas", C.Purple, Modifier.weight(1f))
             }
-            SectionTitle("Uber (dinero)")
+            if (state.settings.sideJobEnabled) { SectionTitle("${state.settings.sideJobName} (dinero)")
             Card(Modifier.fillMaxWidth()) {
                 Column {
                     Row {
@@ -98,9 +98,9 @@ fun ProgressScreen(state: AppState, today: LocalDate, modifier: Modifier) {
                         Text("meta ${state.settings.weeklyUberGoalHours} h", color = C.Dim, modifier = Modifier.align(Alignment.Bottom))
                     }
                     LinearBar(if (goal == 0) 0f else week.uberMinutes.toFloat() / goal, C.Amber)
-                    Text("Cuenta las horas de cada bloque de Uber que tachas.", color = C.Dim, fontSize = 12.sp)
+                    Text("Cuenta las horas de cada bloque que tachas.", color = C.Dim, fontSize = 12.sp)
                 }
-            }
+            } }
             SectionTitle("Peso (opcional, 1 vez por semana)")
             WeightCard(state) { kg -> Repo.update(ctx) { it.copy(weights = it.weights + (today.toString() to kg)) } }
             Spacer(Modifier.height(24.dp))

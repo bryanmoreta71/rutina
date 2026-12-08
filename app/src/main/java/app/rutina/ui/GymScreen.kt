@@ -96,7 +96,11 @@ fun GymScreen(state: AppState, today: LocalDate, modifier: Modifier) {
         item {
             Spacer(Modifier.height(16.dp))
             Button(
-                onClick = { Actions.toggle(ctx, today, "gym") },
+                onClick = {
+                    Actions.toggle(ctx, today, "gym")?.let {
+                        android.widget.Toast.makeText(ctx, "El gym de hoy se desbloquea a las $it", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = if (gymDone) C.Surface2 else C.Lime, contentColor = if (gymDone) C.Lime else C.Bg),
             ) {
@@ -106,9 +110,9 @@ fun GymScreen(state: AppState, today: LocalDate, modifier: Modifier) {
             SectionTitle("Consejos para bajar grasa")
             Card(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tip("🚲", "La bici al gym ya es tu cardio. Ida y vuelta suma.")
+                    Tip("🚲", "Ir al gym en bici o caminando ya es cardio. Ida y vuelta suma.")
                     Tip("🍳", "Proteína en cada comida (huevo, pollo, atún, yogur). Te llena más que el pan.")
-                    Tip("🥤", "En el Uber: agua o café sin azúcar. Refrescos y comida rápida son lo que más engorda.")
+                    Tip("🥤", "Fuera de casa: agua o café sin azúcar. Refrescos y comida rápida son lo que más engorda.")
                     Tip("📈", "Sube un poco el peso o las reps cada semana. Anota mentalmente tu marca.")
                     Tip("😴", "Dormir 8 h baja el hambre y ayuda a quemar grasa. Es parte del entreno.")
                 }

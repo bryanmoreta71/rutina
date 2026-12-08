@@ -21,8 +21,9 @@ object Repo {
         if (loaded) return
         appContext = context.applicationContext
         file = File(appContext.filesDir, "rutina.json")
-        _state.value = runCatching { json.decodeFromString<AppState>(file.readText()) }
-            .getOrDefault(AppState())
+        val stored = if (file.exists()) runCatching { json.decodeFromString<AppState>(file.readText()) }.getOrNull() else null
+        _state.value = stored?.migrate()
+            ?: AppState(customTasks = defaultTasks(), schemaVersion = SCHEMA_VERSION)
         loaded = true
     }
 

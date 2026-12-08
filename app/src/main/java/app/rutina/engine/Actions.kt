@@ -9,7 +9,20 @@ import java.time.LocalDate
 /** Acciones que tocan el estado y además mantienen la lógica (rotación del gym, etc.). */
 object Actions {
 
-    fun toggle(context: Context, date: LocalDate, itemId: String) {
+    /**
+     * Tacha o destacha. No deja tachar algo que todavía no ha llegado (salvo el margen de ajustes).
+     * Devuelve null si se hizo, o la hora desde la que se podrá tachar.
+     */
+    fun toggle(context: Context, date: LocalDate, itemId: String, force: Boolean = false): String? {
+        val state = Repo.get(context)
+        val isDone = itemId in (state.progress[date.toString()]?.done ?: emptySet())
+        if (!isDone && !force) {
+            val item = Scheduler.plan(state, date).items.firstOrNull { it.id == itemId }
+            if (item != null && !Scheduler.canCheck(state, date, item)) {
+                val day = if (date == LocalDate.now()) "" else if (date == LocalDate.now().plusDays(1)) " de mañana" else " del ${date.dayOfMonth}"
+                return fmt(item.start - state.settings.checkGrace) + day
+            }
+        }
         Repo.update(context) { s ->
             val key = date.toString()
             val p = s.progress[key] ?: app.rutina.data.DayProgress()
@@ -21,11 +34,12 @@ object Actions {
             }
             s.copy(progress = s.progress + (key to np))
         }
+        return null
     }
 
-    fun markDone(context: Context, date: LocalDate, itemId: String) {
+    fun markDone(context: Context, date: LocalDate, itemId: String, force: Boolean = false) {
         val s = Repo.get(context)
-        if (itemId !in (s.progress[date.toString()]?.done ?: emptySet())) toggle(context, date, itemId)
+        if (itemId !in (s.progress[date.toString()]?.done ?: emptySet())) toggle(context, date, itemId, force)
     }
 
     /** "Salí antes/tarde": fija la hora real de salida y la app reacomoda el resto. */
@@ -90,7 +104,7 @@ object Stats {
             val done = plan.done
             if ("gym" in done) gymDone++
             if ("sleep" in done) sleep++
-            if ("reading" in done) reading++
+            if (done.any { it.startsWith("c_") }) reading++
             plan.items.firstOrNull { it.id == "uber" && it.id in done }?.let { uber += it.end - it.start }
         }
         return WeekStats(days, gymDone, gymPlanned, sleep, uber, reading)

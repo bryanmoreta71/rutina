@@ -29,6 +29,7 @@ enum class DayPart(val label: String) {
     MORNING("Mañana"),
     AFTERNOON("Tarde"),
     EVENING("Noche"),
+    BEDTIME("Antes de dormir"),
 }
 
 /** Cosas propias que el usuario quiere meter en su día. */
@@ -41,6 +42,10 @@ data class CustomTask(
     /** 1 = lunes … 7 = domingo */
     val days: Set<Int> = setOf(1, 2, 3, 4, 5, 6, 7),
     val enabled: Boolean = true,
+    val emoji: String = "⭐",
+    /** Hora fija (minutos desde las 00:00). null = la app le busca hueco. */
+    val fixedTime: Int? = null,
+    val note: String = "",
 )
 
 @Serializable
@@ -70,6 +75,15 @@ data class Settings(
     /** Uber por defecto en días de turno de mañana. */
     val uberOnMorningShift: Boolean = true,
     val uberOnOff: Boolean = false,
+    /** Nombre del trabajo extra (Uber, delivery, otro trabajo…) */
+    val sideJobName: String = "Uber",
+    val sideJobEnabled: Boolean = true,
+    /** Cómo vas al gym (bici, carro, caminando…) */
+    val gymTransport: String = "Bici",
+    val mealsEnabled: Boolean = true,
+    /** Minutos antes de su hora en los que ya se puede tachar algo. */
+    val checkGrace: Int = 15,
+    // Campos de la versión 1 (solo para migrar datos viejos)
     val readingMinutes: Int = 30,
     val callMinutes: Int = 20,
     val mealPrepSunday: Boolean = true,
@@ -104,4 +118,27 @@ data class AppState(
     /** fecha ISO -> peso en kg */
     val weights: Map<String, Float> = emptyMap(),
     val onboarded: Boolean = false,
+    val schemaVersion: Int = 1,
 )
+
+const val SCHEMA_VERSION = 2
+
+/** Rutinas iniciales neutras para alguien que instala la app por primera vez. */
+fun defaultTasks(): List<CustomTask> = listOf(
+    CustomTask("reading", "Lectura", 30, DayPart.BEDTIME, emoji = "📖", note = "Libro, no pantalla"),
+    CustomTask("mealprep", "Preparar comidas de la semana", 60, DayPart.AFTERNOON, setOf(7), emoji = "🍳", note = "Tápers para los días de trabajo"),
+)
+
+/** Pasa los datos de la versión 1 (lectura/llamada fijas) a rutinas editables. */
+fun AppState.migrate(): AppState {
+    if (schemaVersion >= SCHEMA_VERSION) return this
+    val s = settings
+    val tasks = buildList {
+        add(CustomTask("reading", "Lectura", s.readingMinutes, DayPart.BEDTIME, emoji = "📖", note = "Libro, no pantalla"))
+        add(CustomTask("call", "Llamar a mi novia", s.callMinutes, DayPart.EVENING, emoji = "📞", note = "Sin prisa"))
+        add(CustomTask("mealprep", "Preparar comidas de la semana", 60, DayPart.AFTERNOON, setOf(7),
+            enabled = s.mealPrepSunday, emoji = "🍳", note = "Tápers para los días de trabajo"))
+    }
+    val ids = customTasks.map { it.id }.toSet()
+    return copy(customTasks = tasks.filter { it.id !in ids } + customTasks, schemaVersion = SCHEMA_VERSION)
+}

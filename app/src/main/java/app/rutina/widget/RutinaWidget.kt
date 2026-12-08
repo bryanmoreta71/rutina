@@ -45,6 +45,7 @@ import app.rutina.R
 import app.rutina.data.Repo
 import app.rutina.data.ShiftType
 import app.rutina.engine.Actions
+import app.rutina.engine.Entry
 import app.rutina.engine.PlanItem
 import app.rutina.engine.Scheduler
 import app.rutina.engine.Stats
@@ -71,8 +72,15 @@ class RutinaWidget : GlanceAppWidget() {
             val state by Repo.state.collectAsState()
             val (date, now) = logicalNow()
             val plan = Scheduler.plan(state, date)
-            val streak = Stats.gymStreak(state, date)
-            Content(date, now, plan.items, plan.done, plan.day.shift, plan.day.workStart, plan.day.workEnd, plan.doneCount, plan.checkable.size, streak, plan.bedtime)
+            val pending = Scheduler.carryOver(state, date).filter { it.item.checkable && !it.done } +
+                plan.items.filter { it.checkable && it.id !in plan.done }.map { Entry(date, it, false) }
+            val current = Scheduler.current(state, date, now)
+            val rest = pending.filter { it != current }.let { l -> l.filter { it.item.start >= now } + l.filter { it.item.start < now } }
+            Content(
+                now, current, rest, { e -> !Scheduler.canCheck(state, e.date, e.item) },
+                plan.day.shift, plan.day.workStart, plan.day.workEnd, plan.doneCount, plan.checkable.size,
+                Stats.gymStreak(state, date), plan.bedtime,
+            )
         }
     }
 
@@ -83,18 +91,9 @@ class RutinaWidget : GlanceAppWidget() {
 
 @Composable
 private fun Content(
-    date: LocalDate, now: Int, items: List<PlanItem>, done: Set<String>, shift: ShiftType,
+    now: Int, current: Entry?, rest: List<Entry>, isLocked: (Entry) -> Boolean, shift: ShiftType,
     ws: Int, we: Int, doneCount: Int, total: Int, streak: Int, bedtime: Int,
 ) {
-    val pending = items.filter { it.checkable && it.id !in done }
-    val current = pending.firstOrNull { now >= it.start && now < maxOf(it.end, it.start + 1) }
-        ?: pending.firstOrNull { it.start >= now } ?: pending.lastOrNull()
-    val rest = pending.filter { it != current }.let { list ->
-        val upcoming = list.filter { it.start >= now }
-        val late = list.filter { it.start < now }
-        upcoming + late
-    }
-
     Column(
         modifier = GlanceModifier.fillMaxSize().background(Bg).cornerRadius(24.dp).padding(14.dp)
             .clickable(actionStartActivity<MainActivity>()),
@@ -121,33 +120,33 @@ private fun Content(
             }
             return@Column
         }
-
+        val ci = current.item
         Row(
             modifier = GlanceModifier.fillMaxWidth().background(Card).cornerRadius(16.dp).padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(if (now >= current.start) "AHORA" else "SIGUIENTE · ${fmt(current.start)}",
+                Text(if (now >= ci.start) "AHORA" else "SIGUIENTE · ${fmt(ci.start)}",
                     style = TextStyle(color = ColorProvider(Accent), fontSize = 10.sp, fontWeight = FontWeight.Bold))
-                Text(current.title, maxLines = 1,
+                Text((ci.emoji?.let { "$it " } ?: "") + ci.title, maxLines = 1,
                     style = TextStyle(color = ColorProvider(TextMain), fontSize = 17.sp, fontWeight = FontWeight.Bold))
-                Text(timeRange(current), maxLines = 1, style = TextStyle(color = ColorProvider(TextDim), fontSize = 12.sp))
+                Text(timeRange(ci), maxLines = 1, style = TextStyle(color = ColorProvider(TextDim), fontSize = 12.sp))
             }
-            CheckButton(date, current.id, false, 40)
+            CheckButton(current, isLocked(current), 40)
         }
 
         Spacer(GlanceModifier.height(6.dp))
         LazyColumn(modifier = GlanceModifier.fillMaxWidth()) {
-            items(rest, itemId = { it.id.hashCode().toLong() }) { item ->
+            items(rest, itemId = { (it.date.toString() + it.item.id).hashCode().toLong() }) { e ->
                 Row(
                     modifier = GlanceModifier.fillMaxWidth().padding(vertical = 5.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(fmt(item.start), modifier = GlanceModifier.width(62.dp),
+                    Text(fmt(e.item.start), modifier = GlanceModifier.width(62.dp),
                         style = TextStyle(color = ColorProvider(TextDim), fontSize = 12.sp))
-                    Text(item.title, maxLines = 1, modifier = GlanceModifier.defaultWeight(),
+                    Text((e.item.emoji?.let { "$it " } ?: "") + e.item.title, maxLines = 1, modifier = GlanceModifier.defaultWeight(),
                         style = TextStyle(color = ColorProvider(TextMain), fontSize = 14.sp))
-                    CheckButton(date, item.id, false, 28)
+                    CheckButton(e, isLocked(e), 28)
                 }
             }
         }
@@ -158,12 +157,12 @@ private fun timeRange(i: PlanItem) =
     if (i.end > i.start) "${fmt(i.start)} – ${fmt(i.end)}" else fmt(i.start)
 
 @Composable
-private fun CheckButton(date: LocalDate, id: String, checked: Boolean, size: Int) {
+private fun CheckButton(e: Entry, locked: Boolean, size: Int) {
     Image(
-        provider = ImageProvider(if (checked) R.drawable.ic_check_on else R.drawable.ic_check_off),
-        contentDescription = "Marcar hecho",
-        modifier = GlanceModifier.size(size.dp).clickable(
-            actionRunCallback<ToggleAction>(actionParametersOf(keyDate to date.toString(), keyId to id))
+        provider = ImageProvider(if (locked) R.drawable.ic_check_locked else R.drawable.ic_check_off),
+        contentDescription = if (locked) "Todavía no" else "Marcar hecho",
+        modifier = if (locked) GlanceModifier.size(size.dp) else GlanceModifier.size(size.dp).clickable(
+            actionRunCallback<ToggleAction>(actionParametersOf(keyDate to e.date.toString(), keyId to e.item.id))
         ),
     )
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,14 +78,15 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CheckCircle(checked: Boolean, color: Color = C.Lime, size: Dp = 30.dp, onClick: () -> Unit) {
+fun CheckCircle(checked: Boolean, color: Color = C.Lime, size: Dp = 30.dp, locked: Boolean = false, onClick: () -> Unit) {
     val bg by animateColorAsState(if (checked) color else Color.Transparent, label = "bg")
-    val border by animateColorAsState(if (checked) color else C.Dim.copy(alpha = 0.6f), label = "br")
+    val border by animateColorAsState(if (checked) color else C.Dim.copy(alpha = if (locked) 0.25f else 0.6f), label = "br")
     Box(
         Modifier.size(size).clip(CircleShape).background(bg).border(2.dp, border, CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         if (checked) Icon(Icons.Rounded.Check, null, tint = C.Bg, modifier = Modifier.size(size * 0.62f))
+        else if (locked) Icon(Icons.Rounded.Lock, "todavía no", tint = C.Dim.copy(alpha = 0.5f), modifier = Modifier.size(size * 0.45f))
     }
 }
 

@@ -14,8 +14,8 @@ android {
         applicationId = "app.rutina"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     // Llave fija del proyecto: así cada APK nuevo se instala encima del anterior sin perder datos.

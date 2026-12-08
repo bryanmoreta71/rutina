@@ -38,7 +38,7 @@ object Alarms {
 
     fun createChannel(context: Context) {
         val ch = NotificationChannel(CHANNEL, "Rutina del día", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Avisos de gym, trabajo, Uber y hora de dormir"
+            description = "Avisos de tu rutina: gym, trabajo, hora de dormir…"
         }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
@@ -155,7 +155,7 @@ class DoneReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val date = intent.getStringExtra("date") ?: return
         val id = intent.getStringExtra("id") ?: return
-        Actions.markDone(context, LocalDate.parse(date), id)
+        Actions.markDone(context, LocalDate.parse(date), id, force = true)
         NotificationManagerCompat.from(context).cancel(intent.getIntExtra("nid", 0))
     }
 }

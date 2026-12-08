@@ -94,6 +94,17 @@ fun TodayScreen(state: AppState, today: LocalDate, now: Int, modifier: Modifier,
     val nowRef = if (isToday) now else -1
     val streak = Stats.gymStreak(state, today)
     var editEnd by remember { mutableStateOf(false) }
+    var editTask by remember { mutableStateOf<app.rutina.data.CustomTask?>(null) }
+    val carried = if (isToday) Scheduler.carryOver(state, today) else emptyList()
+    val showCarried = carried.isNotEmpty() && now < plan.wake + 60
+    fun check(d: LocalDate, id: String) {
+        Actions.toggle(ctx, d, id)?.let {
+            android.widget.Toast.makeText(ctx, "Todavía no toca. Podrás tacharlo desde las $it", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun locked(d: LocalDate, item: PlanItem) = !Scheduler.canCheck(state, d, item)
+    fun editFor(item: PlanItem): (() -> Unit)? =
+        if (item.kind == Kind.CUSTOM) state.customTasks.firstOrNull { "c_${it.id}" == item.id }?.let { t -> { editTask = t } } else null
 
     LazyColumn(
         modifier.fillMaxSize(),
@@ -171,15 +182,33 @@ fun TodayScreen(state: AppState, today: LocalDate, now: Int, modifier: Modifier,
         }
 
         // Ahora
-        val current = if (isToday) plan.current(now) else null
-        if (current != null) item {
+        val currentEntry = if (isToday) Scheduler.current(state, today, now) else null
+        if (currentEntry != null) item {
+            val current = currentEntry.item
             Spacer(Modifier.height(14.dp))
-            NowCard(current, now, onCheck = { Actions.toggle(ctx, date, current.id) },
+            NowCard(current, now, locked = locked(currentEntry.date, current),
+                onCheck = { check(currentEntry.date, current.id) },
                 onOpen = { if (current.kind == Kind.GYM) openGym() },
-                onLeftNow = if (current.kind == Kind.WORK && now in plan.day.workStart until plan.day.workEnd) {
+                onLeftNow = if (currentEntry.date == date && current.kind == Kind.WORK && now in plan.day.workStart until plan.day.workEnd) {
                     { Actions.setWorkEnd(ctx, date, now); Actions.markDone(ctx, date, "work") }
                 } else null,
             )
+        }
+
+        if (showCarried) {
+            item { SectionTitle("De anoche · ${dayTitle(today.minusDays(1), today).lowercase()}") }
+            items(carried, key = { "y_" + it.item.id }) { e ->
+                TimelineRow(
+                    item = e.item, done = e.done,
+                    active = now >= e.item.start && now < e.item.end,
+                    past = now >= e.item.end,
+                    locked = locked(e.date, e.item),
+                    onCheck = { check(e.date, e.item.id) },
+                    onSkip = { Repo.toggleSkip(ctx, e.date.toString(), e.item.id) },
+                    onOpen = {},
+                    onEdit = editFor(e.item),
+                )
+            }
         }
 
         item { SectionTitle("Tu día") }
@@ -190,9 +219,11 @@ fun TodayScreen(state: AppState, today: LocalDate, now: Int, modifier: Modifier,
                 done = item.id in plan.done,
                 active = nowRef >= item.start && nowRef < item.end,
                 past = nowRef >= item.end && nowRef >= 0,
-                onCheck = { Actions.toggle(ctx, date, item.id) },
+                locked = locked(date, item),
+                onCheck = { check(date, item.id) },
                 onSkip = { Repo.toggleSkip(ctx, date.toString(), item.id) },
-                onOpen = { if (item.kind == Kind.GYM) openGym() else if (item.kind == Kind.WORK) editEnd = true },
+                onOpen = { if (item.kind == Kind.GYM) openGym() else if (item.kind == Kind.WORK) editEnd = true else editFor(item)?.invoke() },
+                onEdit = editFor(item),
             )
         }
 
@@ -213,6 +244,15 @@ fun TodayScreen(state: AppState, today: LocalDate, now: Int, modifier: Modifier,
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    editTask?.let { t ->
+        RoutineDialog(t, onDismiss = { editTask = null }, onDelete = {
+            Repo.update(ctx) { st -> st.copy(customTasks = st.customTasks.filter { it.id != t.id }) }; editTask = null
+        }) { saved ->
+            Repo.update(ctx) { st -> st.copy(customTasks = st.customTasks.map { if (it.id == saved.id) saved else it }) }
+            editTask = null
+        }
     }
 
     if (editEnd) {
@@ -274,7 +314,7 @@ private fun SleepSummary(plan: DayPlan, hours: Int) {
 }
 
 @Composable
-private fun NowCard(item: PlanItem, now: Int, onCheck: () -> Unit, onOpen: () -> Unit, onLeftNow: (() -> Unit)?) {
+private fun NowCard(item: PlanItem, now: Int, locked: Boolean, onCheck: () -> Unit, onOpen: () -> Unit, onLeftNow: (() -> Unit)?) {
     val c = item.kind.color()
     val started = now >= item.start
     Card(color = c.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth(), onClick = onOpen) {
@@ -292,7 +332,7 @@ private fun NowCard(item: PlanItem, now: Int, onCheck: () -> Unit, onOpen: () ->
                         color = C.Dim,
                     )
                 }
-                CheckCircle(false, c, 48.dp, onCheck)
+                CheckCircle(false, c, 48.dp, locked = locked, onClick = onCheck)
             }
             Text(item.subtitle, color = C.Text.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
             if (onLeftNow != null) {
@@ -309,8 +349,8 @@ private fun NowCard(item: PlanItem, now: Int, onCheck: () -> Unit, onOpen: () ->
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TimelineRow(
-    item: PlanItem, done: Boolean, active: Boolean, past: Boolean,
-    onCheck: () -> Unit, onSkip: () -> Unit, onOpen: () -> Unit,
+    item: PlanItem, done: Boolean, active: Boolean, past: Boolean, locked: Boolean,
+    onCheck: () -> Unit, onSkip: () -> Unit, onOpen: () -> Unit, onEdit: (() -> Unit)? = null,
 ) {
     val c = item.kind.color()
     if (item.kind == Kind.NOTE) {
@@ -346,7 +386,8 @@ private fun TimelineRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(36.dp).clip(CircleShape).background(c.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                    Icon(item.kind.icon(), null, tint = c, modifier = Modifier.size(20.dp))
+                    if (item.emoji != null) Text(item.emoji, fontSize = 18.sp)
+                    else Icon(item.kind.icon(), null, tint = c, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -359,11 +400,12 @@ private fun TimelineRow(
                 }
                 if (item.checkable) {
                     Spacer(Modifier.width(8.dp))
-                    CheckCircle(done, c, 30.dp, onCheck)
+                    CheckCircle(done, c, 30.dp, locked = locked && !done, onClick = onCheck)
                 }
             }
             DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = C.Surface2) {
                 DropdownMenuItem(text = { Text(if (done) "Desmarcar" else "Marcar hecho") }, onClick = { onCheck(); menu = false })
+                if (onEdit != null) DropdownMenuItem(text = { Text("Editar rutina") }, onClick = { onEdit(); menu = false })
                 if (item.kind !in setOf(Kind.WORK, Kind.SLEEP, Kind.WAKE)) {
                     DropdownMenuItem(text = { Text("Saltar hoy (libera el hueco)") }, onClick = { onSkip(); menu = false })
                 }

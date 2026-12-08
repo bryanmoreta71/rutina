@@ -19,7 +19,13 @@ data class PlanItem(
     val checkable: Boolean = true,
     /** minutos de antelación del aviso; null = sin aviso */
     val notifyLead: Int? = 0,
+    val emoji: String? = null,
 )
+
+/** Un elemento con el día al que pertenece (para lo que se arrastra de anoche). */
+data class Entry(val date: LocalDate, val item: PlanItem, val done: Boolean) {
+    val absStart: LocalDateTime get() = date.atStartOfDay().plusMinutes(item.start.toLong())
+}
 
 data class ResolvedDay(
     val date: LocalDate,
@@ -54,14 +60,9 @@ data class DayPlan(
     }
 }
 
-/** Fecha "lógica": hasta las 4:00 de la madrugada sigue contando como el día anterior. */
-fun logicalNow(now: LocalDateTime = LocalDateTime.now()): Pair<LocalDate, Int> {
-    val shifted = now.minusHours(4)
-    val date = shifted.toLocalDate()
-    var minutes = now.hour * 60 + now.minute
-    if (now.toLocalDate() != date) minutes += 1440
-    return date to minutes
-}
+/** Fecha de hoy (cambia a las 12:00 am) y minutos desde la medianoche. */
+fun logicalNow(now: LocalDateTime = LocalDateTime.now()): Pair<LocalDate, Int> =
+    now.toLocalDate() to now.hour * 60 + now.minute
 
 /** Hora en formato 12 h: "4:00 pm" */
 fun fmt(min: Int): String {
@@ -103,6 +104,34 @@ object Scheduler {
             gym = cfg?.gym ?: (dow in s.gymDays),
             endEdited = cfg?.workEnd != null && cfg.workEnd != defEnd,
         )
+    }
+
+    /**
+     * Lo de ayer que cae después de la medianoche (llamada, lectura, dormir…),
+     * con la hora pasada a "hoy" (00:30 = 30).
+     */
+    fun carryOver(state: AppState, today: LocalDate): List<Entry> {
+        val y = today.minusDays(1)
+        val plan = plan(state, y)
+        return plan.items
+            .filter { it.kind != Kind.FREE && (it.end > 1440 || it.start >= 1440) }
+            .map { Entry(y, it.copy(start = it.start - 1440, end = it.end - 1440), it.id in plan.done) }
+    }
+
+    /** ¿Se puede tachar ya? Desde `grace` minutos antes de su hora; destachar siempre. */
+    fun canCheck(state: AppState, date: LocalDate, item: PlanItem, now: LocalDateTime = LocalDateTime.now()): Boolean {
+        val start = date.atStartOfDay().plusMinutes((item.start - state.settings.checkGrace).toLong())
+        return !now.isBefore(start)
+    }
+
+    /** Lo que toca ahora, mirando lo que queda de anoche y lo de hoy. */
+    fun current(state: AppState, today: LocalDate, now: Int): Entry? {
+        val plan = plan(state, today)
+        val all = carryOver(state, today).filter { it.item.checkable && !it.done } +
+            plan.items.filter { it.checkable && it.id !in plan.done }.map { Entry(today, it, false) }
+        return all.firstOrNull { now >= it.item.start && now < maxOf(it.item.end, it.item.start + 1) }
+            ?: all.firstOrNull { it.item.start >= now }
+            ?: all.lastOrNull()
     }
 
     fun gymTotal(s: Settings) = s.bikeToGym * 2 + s.gymMinutes + s.showerMinutes
@@ -164,7 +193,8 @@ object Scheduler {
                     leave, back, notifyLead = 10,
                 )
             )
-            if (d.shift == ShiftType.MORNING) {
+            if (!s.mealsEnabled) Unit
+            else if (d.shift == ShiftType.MORNING) {
                 notes += PlanItem("note_lunch", Kind.NOTE, "Almuerzo en el trabajo", "Lleva táper: proteína + arroz/papa + verdura", 13 * 60, 13 * 60, false)
             } else {
                 val mid = d.workStart + (d.workEnd - d.workStart) / 2
@@ -177,7 +207,8 @@ object Scheduler {
         add(PlanItem("sleep", Kind.SLEEP, "A dormir", "Luces fuera → ${s.sleepHours} h hasta las ${fmt(B + s.sleepHours * 60)}", B, B, notifyLead = 0))
 
         // Uber
-        if (d.uber) {
+        val job = s.sideJobName.ifBlank { "Trabajo extra" }
+        if (d.uber && s.sideJobEnabled) {
             var start = if (d.shift != ShiftType.OFF) maxOf(s.uberStart, back + 15) else s.uberStart
             val gymAfterWork = d.shift == ShiftType.MORNING && d.gym && !s.gymBeforeMorningShift && "gym" !in skipped
             if (gymAfterWork) {
@@ -185,17 +216,17 @@ object Scheduler {
                 val needed = back + 15 + gymTotal(s) + 30
                 if (needed > start) {
                     start = needed
-                    warnings += "Uber empieza a las ${fmt(start)} para que te dé tiempo al gym."
+                    warnings += "$job empieza a las ${fmt(start)} para que te dé tiempo al gym."
                 }
             }
             val wanted = s.uberEnd - s.uberStart
             val limit = wdStart - 20
             val end = minOf(start + wanted, limit)
             if (end - start >= 60) {
-                add(PlanItem("uber", Kind.UBER, "Uber", "${fmtDur(end - start)} de conducción", start, end, notifyLead = 15))
-                if (end < start + wanted) warnings += "Uber recortado a las ${fmt(end)} para que duermas ${s.sleepHours} h."
+                add(PlanItem("uber", Kind.UBER, job, fmtDur(end - start), start, end, notifyLead = 15))
+                if (end < start + wanted) warnings += "$job recortado a las ${fmt(end)} para que duermas ${s.sleepHours} h."
             } else {
-                warnings += "Hoy no cabe Uber sin quitarte horas de sueño."
+                warnings += "Hoy no cabe $job sin quitarte horas de sueño."
             }
         }
 
@@ -222,10 +253,22 @@ object Scheduler {
         fun dur(id: String, kind: Kind, title: String, sub: String, min: Int, lead: Int? = 0) =
             PlanItem(id, kind, title, sub, 0, min, notifyLead = lead)
 
-        // Comidas
-        p(dur("breakfast", Kind.MEAL, "Desayuno con proteína", "Huevos o yogur + café. El pan solo no llena", 20), listOf(W + 15 to W + 90), fallback = false)
+        // Rutinas a hora fija
+        val customs = state.customTasks.filter { it.enabled && date.dayOfWeek.value in it.days }
+        for (t in customs.filter { it.fixedTime != null }) {
+            var st = t.fixedTime!!
+            if (st < W) st += 1440
+            val item = PlanItem("c_${t.id}", Kind.CUSTOM, t.title, t.note.ifBlank { fmtDur(t.minutes) }, st, st + t.minutes, emoji = t.emoji)
+            if (busy.any { st < it.last + 1 && st + t.minutes > it.first } && item.id !in skipped) {
+                warnings += "${t.title} (${fmt(st)}) choca con otra cosa."
+            }
+            add(item)
+        }
 
-        when (d.shift) {
+        // Comidas
+        if (s.mealsEnabled) p(dur("breakfast", Kind.MEAL, "Desayuno con proteína", "Huevos o yogur + café. El pan solo no llena", 20), listOf(W + 15 to W + 90), fallback = false)
+
+        if (s.mealsEnabled) when (d.shift) {
             ShiftType.MORNING -> p(dur("snack", Kind.MEAL, "Merienda", "Fruta + algo de proteína, antes del gym", 15), listOf(back to back + 60), fallback = false)
             ShiftType.NIGHT -> p(dur("lunch", Kind.MEAL, "Almuerzo fuerte", "Comida principal del día, antes de salir", 30), listOf(13 * 60 to leave), late = true, fallback = false)
             ShiftType.OFF -> p(dur("lunch", Kind.MEAL, "Almuerzo", "Proteína + carbohidrato + verdura", 30), listOf(13 * 60 to 15 * 60 + 30), fallback = false)
@@ -238,7 +281,7 @@ object Scheduler {
             val total = gymTotal(s)
             val gym = dur(
                 "gym", Kind.GYM, "Gym · ${workout.name}",
-                "Bici ${s.bikeToGym}' · entreno ${s.gymMinutes}' · bici ${s.bikeToGym}' · ducha ${s.showerMinutes}'",
+                "${s.gymTransport} ${s.bikeToGym}' · entreno ${s.gymMinutes}' · ${s.gymTransport.lowercase()} ${s.bikeToGym}' · ducha ${s.showerMinutes}'",
                 total, lead = 15,
             )
             val uberItem = items.firstOrNull { it.kind == Kind.UBER }
@@ -253,31 +296,24 @@ object Scheduler {
         }
 
         // Cena (si no se cena en el trabajo)
-        if (d.shift != ShiftType.NIGHT) {
+        if (s.mealsEnabled && d.shift != ShiftType.NIGHT) {
             val uberItem = items.firstOrNull { it.kind == Kind.UBER }
             val windows = if (uberItem != null) listOf(uberItem.start - 75 to uberItem.start)
             else listOf(18 * 60 + 30 to 21 * 60 + 30)
             p(dur("dinner", Kind.MEAL, "Cena ligera", "Proteína + verdura. Poco carbohidrato de noche", 30), windows, late = uberItem != null)
         }
 
-        // Domingo: preparar comidas
-        if (s.mealPrepSunday && date.dayOfWeek.value == 7) {
-            p(dur("mealprep", Kind.MEALPREP, "Preparar comidas de la semana", "Tápers para el trabajo y el Uber", 60), listOf(11 * 60 to 18 * 60))
-        }
-
-        // Personal
-        p(dur("call", Kind.CALL, "Llamar a tu novia", "Tiempo para ella, sin prisa", s.callMinutes), listOf(20 * 60 to freeB))
-        p(dur("reading", Kind.READING, "Lectura", "${s.readingMinutes} min de libro (no pantalla)", s.readingMinutes), listOf(20 * 60 to freeB), late = true)
-
-        for (t in state.customTasks) {
-            if (!t.enabled || date.dayOfWeek.value !in t.days) continue
-            val win = when (t.part) {
-                DayPart.MORNING -> freeA to 12 * 60
-                DayPart.AFTERNOON -> 12 * 60 to 19 * 60
-                DayPart.EVENING -> 19 * 60 to freeB
-                DayPart.ANY -> freeA to freeB
+        // Rutinas propias (la app les busca hueco)
+        for (t in customs.filter { it.fixedTime == null }) {
+            val (win, late) = when (t.part) {
+                DayPart.MORNING -> (freeA to 12 * 60) to false
+                DayPart.AFTERNOON -> (12 * 60 to 19 * 60) to false
+                DayPart.EVENING -> (19 * 60 to freeB) to false
+                DayPart.BEDTIME -> (19 * 60 to freeB) to true
+                DayPart.ANY -> (freeA to freeB) to false
             }
-            p(dur("c_${t.id}", Kind.CUSTOM, t.title, "${t.minutes} min · ${t.part.label.lowercase()}", t.minutes), listOf(win))
+            val sub = t.note.ifBlank { "${fmtDur(t.minutes)} · ${t.part.label.lowercase()}" }
+            p(PlanItem("c_${t.id}", Kind.CUSTOM, t.title, sub, 0, t.minutes, emoji = t.emoji), listOf(win), late = late)
         }
 
         if (unplaced.isNotEmpty()) warnings += "No cupo hoy: ${unplaced.joinToString()}."

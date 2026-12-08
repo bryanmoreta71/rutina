@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, InnerClasses
+-keep,includedescriptorclasses class app.rutina.**$$serializer { *; }
+-keepclassmembers class app.rutina.** { *** Companion; }
+-keepclasseswithmembers class app.rutina.** { kotlinx.serialization.KSerializer serializer(...); }

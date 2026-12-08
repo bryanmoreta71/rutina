@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Rutina</string>
+    <string name="widget_desc">Tu rutina de hoy: marca lo que vas haciendo</string>
+</resources>
